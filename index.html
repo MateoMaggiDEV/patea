@@ -174,6 +174,7 @@ function mkPlayer(id){
     sprint:false, close:false,
     charging:false, chargeT:0,
     kickAnim:0, kickLeg:1, kickContact:{s:0.35,f:0.55,y:0.11}, kickFollowY:0.2,
+    kickTech:'drive', kickSide:0, reactT2:0, reactType:null, nutOpen:0,
     pendingKick:null,
     dragT:0, feintT:0, feintDir:0, feintCd:0,
     tackleT:0, tackleCd:0, recoverT:0, staggerT:0,
@@ -403,6 +404,7 @@ function applyEv(ev, isLocalSim){
     sNutmeg();
     shake = Math.max(shake, 0.1);
     slowT = Math.max(slowT, 0.22);
+    zoomP = Math.max(zoomP, 0.13);
     if (ev.sc) for (let i=0;i<4;i++) teamScore[i] = ev.sc[i];
   }
 }
@@ -549,6 +551,7 @@ function tryKick(p){
   const facing = (pdx*hx + pdz*hz)/pd;
   if (pd > 1.55 || ball.y > 1.3 || (facing < -0.15 && pd > 0.6)) return;
   p.kickLeg = (pdx*hz - pdz*hx) < -0.08 ? -1 : 1;
+  setKickTech(p, hx, hz);
   p.pendingKick = {
     t: 0, planted: false,
     charge: clamp(p.chargeT/0.85, 0.12, 1),
@@ -561,6 +564,18 @@ function tryKick(p){
     netSendAct({ a:'kick', c: p.pendingKick.charge, o: p.pendingKick.over,
                  s: p.sprint, mx: p.mx, mz: p.mz });
   }
+}
+// qué técnica se está por usar: la animación tiene que contar CON QUÉ le pegó
+function setKickTech(p, hx, hz){
+  const inX = p.mx*hz - p.mz*hx, inZ = p.mx*hx + p.mz*hz;
+  let tech = 'drive', side = 0;
+  if (inZ < -0.5) tech = 'chip';
+  else if (ball.y > 0.3) tech = 'volley';
+  else if (Math.abs(inX) > 0.35){
+    side = Math.sign(inX);
+    tech = (side === p.kickLeg) ? 'outside' : 'inside';   // tres dedos vs empeine interno
+  }
+  p.kickTech = tech; p.kickSide = side;
 }
 function executeKick(p, k){
   const charge = k.charge;
@@ -804,6 +819,9 @@ function physicsCommon(p, dt, integrate){
   p.nutCd = Math.max(0, p.nutCd - dt);
   p.slideMark = Math.max(0, p.slideMark - dt);
   p.shieldT = Math.max(0, p.shieldT - dt);
+  p.nutOpen = Math.max(0, p.nutOpen - dt);
+  p.reactT2 = Math.max(0, p.reactT2 - dt);
+  if (p.reactT2 <= 0) p.reactType = null;
   if (p.tackleT > 0){
     p.tackleT -= dt;
     if (Math.hypot(p.vx,p.vz) > 2){
@@ -1039,6 +1057,7 @@ function updateBallClassic(dt, prevZ){
     if (imp>6){
       showMsg('¡TRAVESAÑO!', false);
       hitStop = Math.max(hitStop, 0.05); slowT = Math.max(slowT, 0.3);
+      reactShooter('head', 1.3);          // manos a la cabeza
       stats.bars++;
       stats.barStreak++;
       if (stats.barStreak > stats.bestBarStreak){
@@ -1057,6 +1076,7 @@ function updateBallClassic(dt, prevZ){
       else if (lastShot.spin > 0.45) txt = '¡GOL CON EFECTO!';
       else if (lastShot.from > 14)   txt = '¡GOLAZO!';
     }
+    reactShooter('celebrate', 1.6);
     if (mode === 'solo'){
       showMsg(txt, true); sGoal(); shake = Math.max(shake, 0.14);
       stats.goals++;
@@ -1142,6 +1162,7 @@ function updateBallArena(dt, prevX, prevZ){
       const st = scorer >= 0 ? teamOf(scorer) : -1;
       let txt;
       if (st >= 0 && st !== g.team){
+        reactShooter('celebrate', 1.8);
         teamScore[st]++;
         txt = '¡GOL DE ' + TEAMNAME[st] + '!';
       } else {
@@ -1313,6 +1334,13 @@ function interactBall(p, dt, isController){
 }
 function dmodeOf(){ return (mode === 'solo') ? dribbleMode : 'asistida'; }
 
+let nutFlash = null;
+// el que pateó reacciona a lo que pasó (manos a la cabeza / festejo)
+function reactShooter(type, dur){
+  const p = players[ball.lastTouch] || (mode === 'solo' ? me : null);
+  if (!p) return;
+  p.reactType = type; p.reactT2 = dur;
+}
 // CAÑO: la pelota cruza el plano del rival por entre sus piernas
 function checkNutmegs(dt){
   const bs = Math.hypot(ball.vx, ball.vz);
@@ -1333,6 +1361,9 @@ function checkNutmegs(dt){
         q.nutCd = 2;
         if (multi) teamScore[teamOf(by)]++;
         q.staggerT = Math.max(q.staggerT, 0.5);
+        q.nutOpen = 0.9;                      // se queda de piernas abiertas: vendido
+        q.reactType = 'watch'; q.reactT2 = 1.2;
+        nutFlash = { x: q.x, z: q.z, t: 0.5 };
         emitEv({ k:'nut', txt:'¡CAÑO DE ' + TEAMNAME[teamOf(by)] + '!',
                  sc: multi ? teamScore.slice() : null });
       }
@@ -1854,22 +1885,45 @@ function drawPlayer(p){
     LF = { s: -0.16, f: -0.20, y: 0.05 };
   } else if (p.kickAnim > 0){
     const tt = 1 - p.kickAnim/KICK_DUR;
+    const L = p.kickLeg, T = p.kickTech || 'drive';
     let KC;
     if (p.pendingKick){
       const bs = (ball.x-p.x)*hz - (ball.z-p.z)*hx;
       const bf = (ball.x-p.x)*hx + (ball.z-p.z)*hz;
       KC = { s: clamp(bs, -0.6, 0.6), f: clamp(bf, 0.15, 1.2), y: clamp(ball.y, 0.06, 1.1) };
     } else KC = p.kickContact;
+
+    // cada técnica tiene su arco: de dónde viene la pierna y hacia dónde termina
+    const A = {
+      drive:   { back:-0.46, backS: 0.10, arc: 0.00, endS: 0.08, endF: 0.62, endY: 1.00, lift: 0.00 },
+      outside: { back:-0.34, backS:-0.10, arc: 0.30, endS: 0.52, endF: 0.42, endY: 0.80, lift: 0.04 },
+      inside:  { back:-0.40, backS: 0.34, arc:-0.34, endS:-0.55, endF: 0.48, endY: 0.85, lift: 0.02 },
+      chip:    { back:-0.24, backS: 0.06, arc: 0.00, endS: 0.05, endF: 0.20, endY: 1.65, lift:-0.05 },
+      volley:  { back:-0.30, backS: 0.42, arc:-0.22, endS:-0.42, endF: 0.55, endY: 0.55, lift: 0.00 }
+    }[T];
+
     let foot;
     if (tt < 0.35){
       const u = Math.pow(tt/0.35, 1.4);
-      foot = { s: lerp(0.12*p.kickLeg, KC.s, u), f: lerp(-0.38, KC.f, u), y: lerp(0.1, KC.y, u) };
+      const swing = Math.sin(u*Math.PI)*A.arc*L;         // el pie describe una curva, no una recta
+      foot = {
+        s: lerp(A.backS*L, KC.s, u) + swing,
+        f: lerp(A.back, KC.f, u),
+        y: lerp(0.1, Math.max(KC.y + A.lift, 0.03), u)
+      };
     } else {
       const u = (tt-0.35)/0.65, e = 1-(1-u)*(1-u);
-      foot = { s: KC.s + 0.06*p.kickLeg*e, f: KC.f + 0.5*e, y: KC.y + p.kickFollowY*e };
+      foot = {
+        s: KC.s + A.endS*L*e,
+        f: KC.f + A.endF*e,
+        y: KC.y + p.kickFollowY*A.endY*e
+      };
     }
-    if (p.kickLeg > 0){ RF = foot; LF = { s: -0.14, f: -0.02, y: 0.05 }; }
-    else              { LF = foot; RF = { s: 0.14, f: -0.02, y: 0.05 }; }
+    // pie de apoyo: se planta AL COSTADO de la pelota, no debajo
+    const plantS = KC.s - 0.34*L, plantF = clamp(KC.f - 0.22, -0.1, 0.55);
+    const plant = { s: plantS, f: plantF, y: 0.05 };
+    if (L > 0){ RF = foot; LF = plant; }
+    else      { LF = foot; RF = plant; }
   } else if (p.charging){
     const wl = ((ball.x-p.x)*hz - (ball.z-p.z)*hx) < -0.08 ? -1 : 1;
     const back = -0.26 - Math.min(0.16, p.chargeT*0.14);
@@ -1881,6 +1935,12 @@ function drawPlayer(p){
   } else {
     RF = { s: 0.11, f: 0.02, y: 0.05 };
     LF = { s: -0.11, f: -0.02, y: 0.05 };
+  }
+  // te cañearon: quedás abierto de piernas, vendido
+  if (p.nutOpen > 0 && !tackling && !down){
+    const o = Math.min(1, p.nutOpen/0.55);
+    RF = { s: lerp(RF.s, 0.42, o), f: lerp(RF.f, 0.12, o), y: 0.05 };
+    LF = { s: lerp(LF.s, -0.42, o), f: lerp(LF.f, 0.12, o), y: 0.05 };
   }
   if (p.dragT > 0){
     const t = 1 - p.dragT/0.22;
@@ -1918,9 +1978,13 @@ function drawPlayer(p){
     LH = { s: -0.46, f: 0.05, y: 1.05 };
   } else if (p.kickAnim > 0){
     const t = 1 - p.kickAnim/KICK_DUR;
-    const back = { f: -0.25 - 0.15*t, y: 1.05 }, fwd = { f: 0.25 + 0.15*t, y: 1.15 };
-    if (p.kickLeg > 0){ RH = { s: 0.30, ...back }; LH = { s: -0.30, ...fwd }; }
-    else              { RH = { s: 0.30, ...fwd };  LH = { s: -0.30, ...back }; }
+    const L = p.kickLeg, T = p.kickTech || 'drive';
+    // el cuerpo se abre (tres dedos) o se cruza (interior) según la técnica
+    const open = T==='outside' ? 0.16 : T==='inside' ? -0.10 : T==='chip' ? 0.04 : 0.08;
+    const back = { f: -0.25 - 0.15*t, y: 1.02 + (T==='chip'?0.08:0) };
+    const fwd  = { f: 0.25 + 0.18*t,  y: 1.14 };
+    if (L > 0){ RH = { s: 0.30 + open, ...back }; LH = { s: -0.34 - open, ...fwd }; }
+    else      { RH = { s: 0.34 + open, ...fwd };  LH = { s: -0.30 - open, ...back }; }
   } else if (p.charging){
     RH = { s: 0.36, f: -0.10, y: 1.02 };
     LH = { s: -0.36, f: 0.10, y: 1.10 };
@@ -1931,6 +1995,18 @@ function drawPlayer(p){
     RH = { s: 0.25, f: 0.02, y: 0.92 };
     LH = { s: -0.25, f: -0.02, y: 0.92 };
   }
+  // reacciones: manos a la cabeza (erró por poco), festejo, o mirar lo que le hicieron
+  if (p.reactType === 'head'){
+    RH = { s: 0.26, f: 0.05, y: 1.58 };
+    LH = { s: -0.26, f: 0.05, y: 1.58 };
+  } else if (p.reactType === 'celebrate'){
+    const w = Math.sin(performance.now()/90)*0.12;
+    RH = { s: 0.42, f: -0.05, y: 1.72 + w };
+    LH = { s: -0.42, f: -0.05, y: 1.72 - w };
+  } else if (p.reactType === 'watch'){
+    RH = { s: 0.30, f: -0.12, y: 0.86 };
+    LH = { s: -0.30, f: -0.12, y: 0.86 };
+  }
 
   RF = blendLimb(p, 'RF', RF, (p.kickAnim > 0 && p.kickLeg > 0) ? 60 : 16 + spd*1.2);
   LF = blendLimb(p, 'LF', LF, (p.kickAnim > 0 && p.kickLeg < 0) ? 60 : 16 + spd*1.2);
@@ -1938,31 +2014,55 @@ function drawPlayer(p){
   LH = blendLimb(p, 'LH', LH, 14);
 
   const SHIRT = p.color, SHORTS = '#2f3542', SKIN = '#c9a27e', SHOE = '#20242c';
-  const leg = (F, hipS) => {
+  // rotación de hombros durante el golpe: atrás en el backswing, adelante en el remate
+  let twist = 0;
+  if (p.kickAnim > 0){
+    const tt = 1 - p.kickAnim/KICK_DUR;
+    twist = (tt < 0.35 ? -0.13*(tt/0.35) : 0.17*((tt-0.35)/0.65)) * p.kickLeg;
+  }
+  // ángulo del pie de pateo según la superficie de contacto
+  const techFootDir = { drive:0, outside:-1.0, inside:1.15, chip:0.15, volley:1.35 };
+  const leg = (F, hipS, dirOff) => {
     const hip = P(hipS, hipF, pelvY);
     const foot = P(F.s, F.f, F.y);
     const bend = 0.12 + F.y*0.9 + crouch*0.5;
     const knee = P((hipS+F.s)/2, (hipF+F.f)/2 + bend, (pelvY+F.y)/2);
     line3(hip[0],hip[1],hip[2], knee[0],knee[1],knee[2], SHORTS, 0.13);
     line3(knee[0],knee[1],knee[2], foot[0],foot[1],foot[2], SKIN, 0.10);
+    const fa = p.heading + (dirOff || 0);
+    const toe = [foot[0] + Math.sin(fa)*0.14, foot[1], foot[2] + Math.cos(fa)*0.14];
     const fp = project(foot[0], foot[1], foot[2]);
+    const tp = project(toe[0], toe[1], toe[2]);
     if (fp){
+      const ang = tp ? Math.atan2(tp.y-fp.y, tp.x-fp.x) : 0;
       g2.fillStyle = SHOE;
       g2.beginPath();
-      g2.ellipse(fp.x, fp.y, Math.max(2, 0.10*fp.s), Math.max(1.5, 0.06*fp.s), 0, 0, 7);
+      g2.ellipse(fp.x, fp.y, Math.max(2.2, 0.115*fp.s), Math.max(1.5, 0.055*fp.s), ang, 0, 7);
       g2.fill();
     }
   };
   const arm = (Hd, shS) => {
-    const sh = P(shS, leanF*0.8, shY);
+    const sh = P(shS, leanF*0.8 + twist*Math.sign(shS), shY);
     const hand = P(Hd.s, Hd.f + leanF*0.5, Hd.y - crouch*0.5);
     const elbow = P((shS+Hd.s)/2*1.15, (leanF*0.8+Hd.f)/2 - 0.08, (shY + Hd.y - crouch*0.5)/2);
-    line3(sh[0],sh[1],sh[2], elbow[0],elbow[1],elbow[2], SHIRT, 0.09);
+    line3(sh[0],sh[1],sh[2], elbow[0],elbow[1],elbow[2], SHIRT, 0.095);
     line3(elbow[0],elbow[1],elbow[2], hand[0],hand[1],hand[2], SKIN, 0.075);
+    const hp = project(hand[0], hand[1], hand[2]);
+    if (hp){
+      g2.fillStyle = SKIN;
+      g2.beginPath(); g2.arc(hp.x, hp.y, Math.max(1.5, 0.052*hp.s), 0, 7); g2.fill();
+    }
   };
   const torso = () => {
+    const shL = -0.18 + leanS*0.5, shR = 0.18 + leanS*0.5;
     quad3([ P(-0.13, hipF, pelvY), P(0.13, hipF, pelvY),
-            P(0.18 + leanS*0.5, leanF*0.8, shY), P(-0.18 + leanS*0.5, leanF*0.8, shY) ], SHIRT);
+            P(shR, leanF*0.8 + twist, shY), P(shL, leanF*0.8 - twist, shY) ], SHIRT);
+    // línea de hombros: le da volumen y deja ver el giro del cuerpo
+    const sa = P(shL, leanF*0.8 - twist, shY), sb = P(shR, leanF*0.8 + twist, shY);
+    line3(sa[0],sa[1],sa[2], sb[0],sb[1],sb[2], SHIRT, 0.135);
+    // cuello
+    const nk = P(leanS*0.6, leanF*0.9, shY+0.08);
+    line3(nk[0],nk[1],nk[2], nk[0],nk[1]+0.07,nk[2], SKIN, 0.06);
     let lookS = 0;
     const bSp = Math.hypot(ball.vx, ball.vz);
     if (bSp > 8) lookS = clamp(((ball.x-p.x)*rx + (ball.z-p.z)*rz)*0.04, -0.12, 0.12);
@@ -1970,13 +2070,33 @@ function drawPlayer(p){
     const hd = P(leanS*0.8 + lookS, leanF, 1.60 - crouch + bob);
     const hp = project(hd[0], hd[1], hd[2]);
     if (hp){
+      const hr = Math.max(2, 0.125*hp.s);
       g2.fillStyle = SKIN;
-      g2.beginPath(); g2.arc(hp.x, hp.y, Math.max(2, 0.125*hp.s), 0, 7); g2.fill();
+      g2.beginPath(); g2.arc(hp.x, hp.y, hr, 0, 7); g2.fill();
+      // pelo: media luna arriba, da orientación a la cabeza
+      g2.fillStyle = 'rgba(38,30,26,0.9)';
+      g2.beginPath(); g2.arc(hp.x, hp.y - hr*0.16, hr*0.96, Math.PI*1.06, Math.PI*1.94); g2.fill();
+    }
+    // número en la camiseta
+    const np = project(...P(leanS*0.5, leanF*0.8 - 0.02, shY - 0.22));
+    if (np && np.s > 90){
+      g2.save();
+      g2.fillStyle = 'rgba(255,255,255,0.55)';
+      g2.font = `700 ${Math.max(6, 0.20*np.s)}px system-ui, sans-serif`;
+      g2.textAlign = 'center'; g2.textBaseline = 'middle';
+      g2.fillText(String(p.isKeeper ? 1 : (p.id+2)), np.x, np.y);
+      g2.restore();
+      g2.textBaseline = 'alphabetic'; g2.textAlign = 'left';
     }
   };
+  // el pie de pateo se gira según con qué superficie golpea
+  const kicking = p.kickAnim > 0;
+  const tfd = kicking ? (techFootDir[p.kickTech] || 0) * p.kickLeg : 0;
+  const dirR = (kicking && p.kickLeg > 0) ? tfd : 0;
+  const dirL = (kicking && p.kickLeg < 0) ? tfd : 0;
   const rightFar = (cam.fx*rx + cam.fz*rz) > 0;
-  if (rightFar){ arm(RH, 0.19); leg(RF, 0.09); torso(); leg(LF, -0.09); arm(LH, -0.19); }
-  else         { arm(LH, -0.19); leg(LF, -0.09); torso(); leg(RF, 0.09); arm(RH, 0.19); }
+  if (rightFar){ arm(RH, 0.19); leg(RF, 0.09, dirR); torso(); leg(LF, -0.09, dirL); arm(LH, -0.19); }
+  else         { arm(LH, -0.19); leg(LF, -0.09, dirL); torso(); leg(RF, 0.09, dirR); arm(RH, 0.19); }
 
   // stamina propia bajo los pies
   if (p === me && p.stamina < 0.97){
@@ -2009,6 +2129,24 @@ function addMark(p){
   const hx = Math.sin(p.heading), hz = Math.cos(p.heading);
   marks.push({ x1:p.x - hx*0.35, z1:p.z - hz*0.35, x2:p.x + hx*0.3, z2:p.z + hz*0.3, life:1 });
   if (marks.length > 40) marks.shift();
+}
+function drawNutFlash(){
+  if (!nutFlash) return;
+  nutFlash.t -= lastRenderDt;
+  if (nutFlash.t <= 0){ nutFlash = null; return; }
+  const a = clamp(nutFlash.t/0.5, 0, 1);
+  const p1 = project(nutFlash.x, 0.05, nutFlash.z);
+  const p2 = project(nutFlash.x, 0.95, nutFlash.z);
+  if (!p1 || !p2) return;
+  g2.strokeStyle = `rgba(255,225,120,${a*0.8})`;
+  g2.lineWidth = Math.max(2, 0.05*p1.s*a);
+  g2.lineCap = 'round';
+  g2.beginPath(); g2.moveTo(p1.x, p1.y); g2.lineTo(p2.x, p2.y); g2.stroke();
+  const gr = g2.createRadialGradient(p1.x, (p1.y+p2.y)/2, 0, p1.x, (p1.y+p2.y)/2, 0.5*p1.s);
+  gr.addColorStop(0, `rgba(255,235,160,${a*0.35})`);
+  gr.addColorStop(1, 'rgba(255,235,160,0)');
+  g2.fillStyle = gr;
+  g2.beginPath(); g2.arc(p1.x, (p1.y+p2.y)/2, 0.5*p1.s, 0, 7); g2.fill();
 }
 function drawCursor(){
   if (!mouseAim || inputDevice !== 'mouse' || replay) return;
@@ -2149,6 +2287,7 @@ function render(dt){
   drawTrail();
   drawAim();
   drawCursor();
+  drawNutFlash();
   drawParts();
   shadow(ball.x, ball.z, BALL_R*1.5, ball.y-BALL_R);
   for (const p of players) if (p && p.present) shadow(p.x, p.z, 0.42, 0);
@@ -2297,6 +2436,8 @@ function onHostMsg(id, d){
       p.kickAnim = KICK_DUR;
       const pdx = ball.x-p.x, pdz = ball.z-p.z;
       p.kickLeg = (pdx*Math.cos(p.heading) - pdz*Math.sin(p.heading)) < 0 ? -1 : 1;
+      p.mx = d.mx; p.mz = d.mz;
+      setKickTech(p, Math.sin(p.heading), Math.cos(p.heading));
     }
     else if (d.a === 'tackle'){ p.tackleT = Math.max(p.tackleT, 0.28); p.tackleCd = 1.3; }
     else if (d.a === 'drag') doDragBack(p);

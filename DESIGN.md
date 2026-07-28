@@ -239,7 +239,32 @@ Balance medido (raso a máxima carga desde 11 y 16 m): centro y medio → ATAJÓ
 ### Estadio nocturno, loop y HUD
 Cielo nocturno en degradado, gradas en rampa en los cuatro lados, 4 torres de luz con halo radial, pileta de luz sobre el campo. **B** = te sirven un centro para volear (llega a ~0.78 m, altura de volea, verificado). Records de sesión en modo solo (goles, tiros, travesaños, postes, atajadas, gol más lejano, mejor racha de travesaños). Cámara de arena más alta y lejos (4.8 m / 10.5 m) para ver rivales. Buffer de interpolación 120→85 ms.
 
-## 15. Personaje humanoide procedural
+## 15. Legibilidad: el cuerpo cuenta la técnica
+
+El juego tenía más profundidad de la que el cuerpo comunicaba: el barrido de pierna era idéntico para un drive, un efecto o una vaselina. Los datos ya existían en el momento del golpe; faltaba que la animación los leyera.
+
+### Familias de golpeo
+`setKickTech()` clasifica al soltar (usando input lateral/atrás y altura de la pelota) en cinco técnicas, guardadas en `p.kickTech`:
+| técnica | cuándo | arco de la pierna |
+|---|---|---|
+| **drive** | sin input lateral | backswing profundo (−0.46), barrido recto, follow-through largo al frente |
+| **outside (tres dedos)** | input hacia el lado de la pierna de pateo | la pierna sale por fuera (arco +0.30), cuerpo abierto, remate lateral |
+| **inside (empeine interno)** | input hacia el lado contrario | la pierna cruza el cuerpo (arco −0.34), remate cruzado |
+| **chip (cucharita)** | input hacia atrás | backswing corto (−0.24), el pie pasa por debajo, follow-through alto y corto |
+| **volley** | pelota en el aire | barrido horizontal a la altura de la pelota, cruzado |
+
+El swing usa una curva senoidal (`arc`), no una recta, así cada técnica tiene trayectoria propia.
+
+### Otros marcadores de legibilidad
+- **Pie orientado**: el zapato se dibuja como elipse rotada según la superficie de contacto (interior +1.15 rad, exterior −1.0, volea +1.35), calculada proyectando talón→punta en 3D. Se ve con qué parte del pie le pegó.
+- **Pie de apoyo plantado al costado** de la pelota (antes quedaba debajo).
+- **Rotación de hombros** (`twist`): atrás en el backswing, adelante en el remate; afecta torso y brazos.
+- **Brazos por técnica**: el cuerpo se abre en tres dedos, se cruza en interior.
+- **Caño legible**: el rival queda **de piernas abiertas** 0.9 s, destello vertical dorado entre sus piernas, zoom punch y pose de "mirando" — antes solo salía el cartel.
+- **Reacciones**: manos a la cabeza tras travesaño, festejo con brazos arriba tras gol, quedarse mirando tras sufrir un caño.
+- **Modelado**: línea de hombros con volumen, cuello, manos como esferas, pelo (media luna que orienta la cabeza) y número en la camiseta.
+
+## 16. Personaje humanoide procedural
 
 La cápsula se reemplazó por un esqueleto matemático animado por poses, dibujado en el mismo pipeline 3D (sin assets, sin esqueleto de animación importado):
 

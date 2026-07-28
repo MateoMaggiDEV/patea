@@ -170,7 +170,23 @@ El bug: al soltar el tiro, durante los ~90 ms del barrido el jugador seguía a v
 - `kickGrace` (0.18 s tras el contacto): ni la amortiguación, ni los empujes, ni el resorte asistido pueden tocar la pelota recién disparada; durante el barrido solo actúa la separación mínima.
 Medido: sprint + conducción asistida + tiro → sale a 18.7 m/s exactamente hacia adelante con la pelota al pie; toque corto + persecución al sprint → el resorte recaptura y retoma el ritmo de knock-ons.
 
-## 13. Online — BATALLA 1v1v1 (PeerJS, WebRTC P2P)
+## 13. Online — modos, hosting y duelo (PeerJS, WebRTC P2P)
+
+**PUBLICADO EN: https://mateomaggidev.github.io/patea/** (GitHub Pages, repo `MateoMaggiDEV/patea`, rama master, PeerJS vendorizado en `peerjs.min.js` con fallback a jsDelivr). Para actualizar: `git commit` + `git push` y sale solo.
+
+### Modos (menú → JUGAR ONLINE)
+Definidos en `MODES`; cada uno declara `max`, `arena`, `teams[]` (jugador→equipo) y `goals[]` (pared→equipo). `buildGoals()` arma `goalsCfg` y las paredes N/S/E/O abren hueco donde hay arco.
+| modo | jugadores | arcos | equipos |
+|---|---|---|---|
+| 1v1 | 2 | N, S | 2 |
+| 1v1v1 | 3 | N, E, O | 3 |
+| 2v2 | 4 | N, S | 2 (0,0,1,1) |
+| 1v1v1v1 | 4 | N, E, S, O | 4 |
+| libre | 4 | cancha clásica, sin puntaje | — |
+
+Puntaje **por equipo** (`teamScore`), gol en arco propio resta. Colores por equipo (celeste/rojo/amarillo/verde); en 2v2 los compañeros comparten camiseta. Spawn frente al arco propio, compañeros separados ±3 m. En `libre` anda R (el cliente le pide la pelota al host).
+
+## 13b. Detalles de la batalla
 
 Refactor mayor: el jugador singleton pasó a `players[]` con todo el estado por jugador (input, anims, stamina, timers); `me` es el local. Backup del juego previo en `index-solo-backup.html`.
 
@@ -180,8 +196,9 @@ Refactor mayor: el jugador singleton pasó a `players[]` con todo el estado por 
 - Conducción forzada `asistida` (decisión para el 1v1v1); imán de puntería del arco clásico desactivado en batalla.
 
 ### Mecánicas de duelo
-- **Barrida** (C/click der/B lejos de la pelota; contextual con drag-back): lunge 9.5 m/s por 0.28 s, pierna extendida; robo si alcanza la pelota (knock 8 m/s, gracia 0.25 s, stagger 0.6 s al que estaba encima); recovery 0.45 s al fallar, cooldown 1.3 s, cuesta 0.18 de stamina (mín. 0.15 para intentar).
-- **Stamina** (0–1): sprint real drena 0.14/s, se recupera 0.07–0.11/s; modula velocidad de sprint (lerp 5.4→8.4), −10% potencia de tiro a cero, barra bajo el jugador propio.
+- **Barrida** — botón **dedicado**: click derecho / V / B del pad (antes era contextual en C, confuso). En solo, el click derecho sigue siendo drag-back. Lunge 8.2 m/s por 0.28 s, pierna extendida; robo si alcanza la pelota (knock 8 m/s, gracia 0.25 s, stagger 0.6 s al que estaba encima); recovery 0.45 s al fallar, cooldown 1.3 s, cuesta 0.18 de stamina (mín. 0.15 para intentar).
+- **Stamina** (0–1): sprint real drena 0.14/s, se recupera 0.07–0.11/s; modula velocidad de sprint (lerp 4.8→6.9), −10% potencia de tiro a cero, barra bajo el jugador propio.
+- **Velocidades** (bajadas tras playtest — el sprint volaba): caminar 4.5 m/s, sprint 6.9 fresco → 4.8 agotado, control cercano 2.9. Antes eran 5.2 / 8.4 / 3.3.
 - **Cuerpo**: colisión círculo-círculo entre jugadores con duelo de fuerza (peso = 0.35 + vel·0.06 + stamina·0.6): el fuerte desplaza al débil, transferencia de velocidad amortiguada, stagger si el choque es >5 m/s con diferencia clara.
 
 ### Netcode (host autoritativo de pelota, movimiento propio de cada cliente)

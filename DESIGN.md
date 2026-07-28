@@ -213,7 +213,33 @@ Refactor mayor: el jugador singleton pasó a `players[]` con todo el estado por 
 ### Menú
 Overlay DOM: JUGAR SOLO (cancha clásica intacta con todo lo previo) / CREAR SALA ONLINE (muestra link + contador 1/3). Con `?sala=` el menú pasa directo a unirse. **Para invitar por link el archivo debe estar hosteado** (GitHub Pages / Netlify / itch.io) — con file:// solo se puede probar local.
 
-## 14. Personaje humanoide procedural
+## 14. Lote grande: arquero, dribbling real, caño, contacto y estadio
+
+Diagnóstico previo: (a) un arco vacío no da victorias — el gol no significaba nada; (b) la pelota no tenía grados de libertad independientes del cuerpo, así que "regatear" no existía.
+
+### Dribbling rehecho
+- **Q/E ahora es contextual**: con la pelota al pie hace **toque lateral** (la pelota sale en diagonal, el cuerpo va al otro lado: disociación real); sin la pelota, amague corporal puro.
+- **Burst**: 0.5 s de +42% de velocidad tope y aceleración 42/s al salir de un amague. El cambio de ritmo por fin existe.
+- **Toque a demanda** (girar >52° con la pelota = toque que la redirige) pasó a estar en **ambos** modos de conducción, no solo en el física huérfano.
+- **Proteger la pelota (X + rival cerca)**: la pelota se acomoda del lado opuesto al rival, encarás al rival, y ganás +0.9 de peso en el duelo. Blindar tiene sentido mecánico.
+
+### Arquero (G, modos solo/libre)
+Tiempo de reacción 0.19 s, alcance 1.5 m, vuelo 0.55 s. Elige **estirada vertical** (tiro al centro, cuerpo hasta 1.95 m) o **vuelo lateral** (|dx|>0.4). Dos cápsulas de colisión: cuerpo siempre activo + brazo extendido en el vuelo. **Rechaza, no atrapa** (la pelota sale al 55% y hacia afuera), así que hay rebotes que a veces entran igual.
+Balance medido (raso a máxima carga desde 11 y 16 m): centro y medio → ATAJÓ; a partir de ~2.4 m del centro → GOL. Buscar los ángulos ahora es obligatorio.
+
+### Caño y potrero
+- **Caño**: se detecta cuando la pelota cruza el plano de un rival con desviación lateral <0.3 m y altura <0.55 m. Cartel, sonido ascendente, slow-mo, +1 al equipo y el rival queda a contrapié. Verificado: "¡CAÑO DE CELESTE!" con punto.
+- **Paredes vivas**: retención 0.78 (antes 0.45) — se puede jugar la pared, y el spin se invierte al rebotar.
+
+### Contacto: barrida, empujones, derribos
+- Barrida más larga (0.46 s) y contundente (9.5 m/s + herencia), con marcas de deslizada en el césped, partículas, sonido propio, cartel ¡ROBO!, hit-stop y shake. Levantarse cuesta 0.7 s.
+- **Derribo**: hombro a la carrera con ventaja clara de peso → el rival cae 1 s (inmóvil, sin poder patear). Proteger la pelota lo evita. Barrida por atrás también voltea.
+- Poses nuevas: caído, deslizada al ras, levantándose, protegiendo (brazos extendidos), arquero volando.
+
+### Estadio nocturno, loop y HUD
+Cielo nocturno en degradado, gradas en rampa en los cuatro lados, 4 torres de luz con halo radial, pileta de luz sobre el campo. **B** = te sirven un centro para volear (llega a ~0.78 m, altura de volea, verificado). Records de sesión en modo solo (goles, tiros, travesaños, postes, atajadas, gol más lejano, mejor racha de travesaños). Cámara de arena más alta y lejos (4.8 m / 10.5 m) para ver rivales. Buffer de interpolación 120→85 ms.
+
+## 15. Personaje humanoide procedural
 
 La cápsula se reemplazó por un esqueleto matemático animado por poses, dibujado en el mismo pipeline 3D (sin assets, sin esqueleto de animación importado):
 

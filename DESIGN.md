@@ -264,7 +264,28 @@ El swing usa una curva senoidal (`arc`), no una recta, así cada técnica tiene 
 - **Reacciones**: manos a la cabeza tras travesaño, festejo con brazos arriba tras gol, quedarse mirando tras sufrir un caño.
 - **Modelado**: línea de hombros con volumen, cuello, manos como esferas, pelo (media luna que orienta la cabeza) y número en la camiseta.
 
-## 16. Personaje humanoide procedural
+## 16. Pasada visual: estadio vivo
+
+### Iluminación
+- **Sombras múltiples**: cada una de las 4 torres proyecta su propia sombra, con dirección real y desplazamiento según la altura del objeto; se atenúan con la distancia a la torre. Más un núcleo de contacto oscuro que ancla el cuerpo al piso.
+- **Charcos de luz** de cada torre sobre el césped (el campo dejó de verse plano).
+- **Niebla de profundidad** en la línea del horizonte y **viñeta** suave (0.26).
+- **Sombreado de cuerpo**: gradiente vertical en el torso (sombra abajo, luz en los hombros), brillo del estadio en la cabeza, y luz especular en la pelota (brillo arriba-izquierda, sombra abajo) más halo de velocidad cuando pasa de 14 m/s.
+
+### Estadio vivo
+- **Público**: 1.120 siluetas (7 filas × 40 × 4 tribunas) con cuerpo y cabeza, movimiento idle desfasado por semilla propia, algún flash de celular, y **ola que recorre la tribuna** tras cada gol.
+- **Audio de público**: murmullo de banda filtrada con LFO lento cuya ganancia sigue `crowdHype`; **rugido** en el gol y **"uuuh"** cuando pega en el palo o el travesaño. `crowdHype` decae en ~2.5 s.
+- **Carteles publicitarios** de colores en los cuatro lados con reflejo, **banderines de esquina** que flamean, **insectos** girando alrededor de cada foco.
+
+### Animación secundaria
+- **Pelo con inercia**: se va hacia atrás con la velocidad y sacude en los frenazos (usa la aceleración suavizada).
+- **Camiseta que flamea**: el ruedo se desplaza con la velocidad más una oscilación propia.
+- **Respiración según cansancio**: a stamina baja la amplitud sube (0.012→0.042) y la frecuencia casi se triplica (1.8→5.2). Se nota que está fundido.
+
+### HUD
+Los textos de ayuda se superponían con los indicadores de la derecha y eran ilegibles. Ahora **se desvanecen solos a los 14 s** (H los trae de vuelta), con tipografía que se adapta al ancho, y los indicadores de gamepad/conducción se movieron abajo. Costo total del render con todo el ambiente: **0.8 ms** de los 16.6 disponibles.
+
+## 17. Personaje humanoide procedural
 
 La cápsula se reemplazó por un esqueleto matemático animado por poses, dibujado en el mismo pipeline 3D (sin assets, sin esqueleto de animación importado):
 

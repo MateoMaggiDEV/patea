@@ -252,7 +252,7 @@ const KEYMAP = {
   KeyA:'left', ArrowLeft:'left', KeyD:'right', ArrowRight:'right',
   ShiftLeft:'sprint', ShiftRight:'sprint', Space:'kick', KeyR:'recall',
   KeyQ:'feintL', KeyE:'feintR', KeyC:'drag', KeyF:'fk',
-  KeyT:'mode', KeyX:'close', KeyV:'tackle', KeyG:'keeper', KeyB:'serve',
+  KeyT:'mode', KeyX:'close', KeyV:'tackle', KeyG:'keeper', KeyB:'serve', KeyH:'help',
   KeyJ:'pass', KeyI:'through', KeyK:'lob', KeyZ:'flickUp',
   ControlLeft:'finesse', ControlRight:'finesse', AltLeft:'chipMod', AltRight:'chipMod',
   Digit1:'skillStep', Digit2:'skillRoulette', Digit3:'skillElastico',
@@ -287,6 +287,7 @@ addEventListener('keydown', e=>{
   if (k==='drag' && !keys.drag) doDragBack(me);
   if (k==='tackle' && !keys.tackle) tackleBtn();
   if (k==='fk' && !keys.fk && mode==='solo') toggleFK();
+  if (k==='help' && !keys.help) helpT = helpT > 1 ? 0 : 14;
   if (k==='keeper' && !keys.keeper && !battle){
     keeperOn = !keeperOn;
     if (keeperOn && !keeper) keeper = mkKeeper();
@@ -1522,6 +1523,17 @@ function ensureAudio(){
       const wf = AC.createBiquadFilter(); wf.type='lowpass'; wf.frequency.value = 180;
       const wg = AC.createGain(); wg.gain.value = 0.018;
       ws.connect(wf); wf.connect(wg); wg.connect(AC.destination); ws.start();
+      // murmullo del público: ruido rosa suave con un filtro que respira
+      const cs = AC.createBufferSource(); cs.buffer = rb; cs.loop = true; cs.playbackRate.value = 0.72;
+      const cf = AC.createBiquadFilter(); cf.type='bandpass'; cf.frequency.value = 620; cf.Q.value = 0.55;
+      const cf2 = AC.createBiquadFilter(); cf2.type='lowpass'; cf2.frequency.value = 1500;
+      crowdGain = AC.createGain(); crowdGain.gain.value = 0.013;
+      cs.connect(cf); cf.connect(cf2); cf2.connect(crowdGain); crowdGain.connect(AC.destination);
+      cs.start(); crowdSrc = cs;
+      // lento vaivén del murmullo, como una tribuna de verdad
+      const lfo = AC.createOscillator(); lfo.frequency.value = 0.09;
+      const lfoG = AC.createGain(); lfoG.gain.value = 240;
+      lfo.connect(lfoG); lfoG.connect(cf.frequency); lfo.start();
     }catch(e){}
   }
   if (AC && AC.state === 'suspended') AC.resume();
@@ -1587,7 +1599,44 @@ function sPost(impact, crossbar){
   sNoise(0.02, g*0.5, 3000, 0.5);
 }
 function sNet(){ sNoise(0.28, 0.3, 380); }
+function sCrowdRoar(){
+  // rugido: ruido filtrado que abre y cierra
+  if (!AC) return;
+  const n = Math.floor(AC.sampleRate*1.7);
+  const buf = AC.createBuffer(1, n, AC.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i=0;i<n;i++){
+    const t = i/n;
+    const env = Math.min(1, t*7) * Math.pow(1-t, 1.4);
+    d[i] = (Math.random()*2-1) * env;
+  }
+  const src = AC.createBufferSource(); src.buffer = buf;
+  const bp = AC.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value = 700; bp.Q.value = 0.7;
+  const g = AC.createGain(); g.gain.value = 0.30;
+  src.connect(bp); bp.connect(g); g.connect(AC.destination);
+  if (echoIn){ const s = AC.createGain(); s.gain.value = 0.35; g.connect(s); s.connect(echoIn); }
+  src.start();
+}
+function sCrowdOoh(){
+  // el "uuuh" de cuando pega en el palo
+  if (!AC) return;
+  const n = Math.floor(AC.sampleRate*0.9);
+  const buf = AC.createBuffer(1, n, AC.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i=0;i<n;i++){
+    const t = i/n;
+    d[i] = (Math.random()*2-1) * Math.min(1,t*9) * Math.pow(1-t,1.8);
+  }
+  const src = AC.createBufferSource(); src.buffer = buf;
+  const bp = AC.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value = 420; bp.Q.value = 1.1;
+  const g = AC.createGain(); g.gain.value = 0.19;
+  src.connect(bp); bp.connect(g); g.connect(AC.destination);
+  if (echoIn){ const s = AC.createGain(); s.gain.value = 0.3; g.connect(s); s.connect(echoIn); }
+  src.start();
+}
 function sGoal(){
+  sCrowdRoar();
+  crowdReact(0.85, true);
   sNet();
   sOsc('sine', 70, 40, 0.4, 0.3);
   sOsc('sine', 523, 523, 0.12, 0.18);
@@ -1627,8 +1676,8 @@ function applyEv(ev, isLocalSim){
   if (ev.k === 'snd'){
     if (ev.n==='kick') sKick(ev.g);
     else if (ev.n==='chip') sChip();
-    else if (ev.n==='post') sPost(ev.g, false);
-    else if (ev.n==='bar') sPost(ev.g, true);
+    else if (ev.n==='post'){ sPost(ev.g, false); if (ev.g > 6){ sCrowdOoh(); crowdReact(0.4, false); } }
+    else if (ev.n==='bar'){ sPost(ev.g, true); if (ev.g > 5){ sCrowdOoh(); crowdReact(0.5, false); } }
     else if (ev.n==='net') sNet();
     else if (ev.n==='bounce') sBounce(ev.g);
     else if (ev.n==='touch') sTouch(ev.g, ev.c);
@@ -3942,13 +3991,62 @@ function quad3(pts, color){
   for (let i=1;i<4;i++) g2.lineTo(p[i].x, p[i].y);
   g2.closePath(); g2.fill();
 }
+// las 4 torres del estadio: cada una proyecta su propia sombra
+function lightTowers(){
+  const lim = battle ? AH : 17, D = 9;
+  const zA = battle ? -AH : Z_BACK - 1, zB = battle ? AH : Z_FRONT;
+  const th = 13, tw = lim + D*0.55;
+  const out = [];
+  for (const [sx,sz] of [[1,1],[1,-1],[-1,1],[-1,-1]])
+    out.push({ x: sx*tw, y: th+0.7, z: (sz>0 ? zB : zA) + sz*D*0.55 });
+  return out;
+}
+let TOWERS = lightTowers();
 function shadow(x,z,r,y){
-  const p = project(x,0.01,z);
-  if (!p) return;
-  const a = clamp(0.4 - y*0.045, 0.08, 0.4);
-  g2.fillStyle = `rgba(0,0,0,${a})`;
-  const rr = r*p.s*(1+y*0.06);
-  g2.beginPath(); g2.ellipse(p.x, p.y, rr, rr*0.42, 0, 0, 7); g2.fill();
+  // una sombra por torre: se alargan y se separan según la altura del objeto
+  const h = Math.max(0, y);
+  for (const L of TOWERS){
+    let dx = x - L.x, dz = z - L.z;
+    const dl = Math.hypot(dx,dz) || 1;
+    const t = h / Math.max(1, L.y - h);          // desplazamiento por altura
+    const sx = x + dx/dl*(dl*t), sz = z + dz/dl*(dl*t);
+    const p = project(sx, 0.012, sz);
+    if (!p) continue;
+    const a = clamp((0.17 - h*0.016) * (1 - Math.min(1, dl/44)), 0.02, 0.17);
+    const rr = r*p.s*(1 + h*0.10);
+    g2.fillStyle = `rgba(6,10,8,${a})`;
+    g2.beginPath();
+    g2.ellipse(p.x, p.y, rr*1.06, rr*0.40, Math.atan2(dz,dx), 0, 7);
+    g2.fill();
+  }
+  // núcleo de contacto: ancla el cuerpo al piso
+  const pc = project(x, 0.011, z);
+  if (pc){
+    const a = clamp(0.34 - h*0.10, 0.02, 0.34);
+    g2.fillStyle = `rgba(4,8,6,${a})`;
+    g2.beginPath();
+    g2.ellipse(pc.x, pc.y, r*pc.s*0.72, r*pc.s*0.28, 0, 0, 7);
+    g2.fill();
+  }
+}
+// niebla nocturna: lo lejano se disuelve en el cielo
+function drawFog(){
+  const horizonte = project(cam.x + cam.fx*90, 0, cam.z + cam.fz*90);
+  const yh = horizonte ? clamp(horizonte.y, -H, H*0.9) : H*0.35;
+  const g = g2.createLinearGradient(0, Math.max(0, yh - H*0.30), 0, yh + H*0.16);
+  g.addColorStop(0, 'rgba(19,26,38,0.0)');
+  g.addColorStop(0.55, 'rgba(19,26,38,0.55)');
+  g.addColorStop(1, 'rgba(19,26,38,0.0)');
+  g2.fillStyle = g;
+  g2.fillRect(0, Math.max(0, yh - H*0.30), W, H*0.46);
+}
+// viñeta: concentra la mirada en el juego
+function drawVignette(){
+  const g = g2.createRadialGradient(W/2, H*0.52, Math.min(W,H)*0.46, W/2, H*0.52, Math.max(W,H)*0.86);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,0,0.26)');
+  g2.fillStyle = g;
+  g2.fillRect(0,0,W,H);
 }
 function drawGround(){
   // cielo nocturno
@@ -3969,9 +4067,20 @@ function drawGround(){
   // pileta de luz sobre el campo de juego
   const lim = battle ? AH : 16;
   const zA = battle ? -AH : Z_BACK, zB = battle ? AH : GOAL_Z + 2;
-  quad3([[-lim,0.005,zA],[lim,0.005,zA],[lim,0.005,zB],[-lim,0.005,zB]], 'rgba(165,205,150,0.34)');
+  quad3([[-lim,0.005,zA],[lim,0.005,zA],[lim,0.005,zB],[-lim,0.005,zB]], 'rgba(172,212,155,0.44)');
   quad3([[-lim*0.75,0.006,zA*0.7],[lim*0.75,0.006,zA*0.7],
-         [lim*0.75,0.006,zB*0.75],[-lim*0.75,0.006,zB*0.75]], 'rgba(180,215,165,0.14)');
+         [lim*0.75,0.006,zB*0.75],[-lim*0.75,0.006,zB*0.75]], 'rgba(186,222,170,0.18)');
+  // charcos de luz de cada torre: el césped no se ve plano
+  for (const L of TOWERS){
+    const p = project(L.x*0.55, 0.008, L.z*0.55);
+    if (!p) continue;
+    const rr = 13*p.s*0.08;
+    const gr = g2.createRadialGradient(p.x, p.y, 0, p.x, p.y, rr);
+    gr.addColorStop(0, 'rgba(220,240,200,0.13)');
+    gr.addColorStop(1, 'rgba(220,240,200,0)');
+    g2.fillStyle = gr;
+    g2.beginPath(); g2.ellipse(p.x, p.y, rr, rr*0.42, 0, 0, 7); g2.fill();
+  }
   // franjas de corte
   for (let z0=zA; z0<zB; z0+=6){
     quad3([[-lim,0.007,z0],[lim,0.007,z0],[lim,0.007,z0+3],[-lim,0.007,z0+3]], 'rgba(255,255,255,0.030)');
@@ -3988,17 +4097,13 @@ function drawStadium(){
     [[lim,zA],[lim,zB],[lim+D,zB+D],[lim+D,zA-D]],
     [[-lim,zA],[-lim,zB],[-lim-D,zB+D],[-lim-D,zA-D]]
   ];
-  for (const s of stands){
+  for (let si=0; si<stands.length; si++){
+    const s = stands[si];
     // rampa de tribuna
     quad3([[s[0][0],0,s[0][1]],[s[1][0],0,s[1][1]],[s[2][0],HT,s[2][1]],[s[3][0],HT,s[3][1]]], '#10141c');
-    // hinchada apenas insinuada
-    for (let i=1;i<=3;i++){
-      const t = i/4;
-      const a = [lerp(s[0][0],s[3][0],t), lerp(s[0][1],s[3][1],t)];
-      const b = [lerp(s[1][0],s[2][0],t), lerp(s[1][1],s[2][1],t)];
-      line3(a[0], HT*t, a[1], b[0], HT*t, b[1], 'rgba(120,140,175,0.09)', 0.10);
-    }
+    drawCrowd(s, HT, si);
   }
+  drawAdBoards(lim, zA, zB);
   // torres de luz en las esquinas
   const th = 13, tw = lim + D*0.55;
   for (const [sx,sz] of [[1,1],[1,-1],[-1,1],[-1,-1]]){
@@ -4015,6 +4120,121 @@ function drawStadium(){
       g2.beginPath(); g2.arc(p.x, p.y, r*2.4, 0, 7); g2.fill();
       g2.fillStyle = 'rgba(255,253,240,0.9)';
       g2.beginPath(); g2.ellipse(p.x, p.y, r*0.62, r*0.34, 0, 0, 7); g2.fill();
+    }
+  }
+}
+/* ---------------- público ---------------- */
+let helpT = 14;               // segundos que queda visible la ayuda de controles
+let crowdHype = 0;            // 0..1 — sube con los goles y momentos fuertes
+let crowdWave = -1;           // tiempo de la ola tras un gol
+let crowdGain = null, crowdSrc = null;
+function updateCrowd(dt){
+  crowdHype = Math.max(0, crowdHype - dt*0.42);
+  if (crowdWave >= 0){
+    crowdWave += dt*0.75;
+    if (crowdWave > 1.4) crowdWave = -1;
+  }
+  // murmullo de fondo que sube con la emoción
+  if (AC && crowdGain)
+    crowdGain.gain.setTargetAtTime(0.013 + crowdHype*0.075, AC.currentTime, 0.25);
+}
+function crowdReact(fuerza, ola){
+  crowdHype = Math.min(1, crowdHype + fuerza);
+  if (ola) crowdWave = 0;
+}
+const CROWD_ROWS = 7, CROWD_PER_ROW = 40;
+const crowdSeed = [];
+for (let i=0;i<4*CROWD_ROWS*CROWD_PER_ROW;i++)
+  crowdSeed.push({ ph: Math.random()*6.283, sp: 0.7+Math.random()*1.1,
+                   c: Math.random(), j: Math.random() });
+function drawCrowd(s, HT, si){
+  const tNow = performance.now()/1000;
+  const base = si*CROWD_ROWS*CROWD_PER_ROW;
+  for (let r=0; r<CROWD_ROWS; r++){
+    const t0 = (r+0.55)/(CROWD_ROWS+0.6);
+    const yr = HT*t0;
+    const aL = [lerp(s[0][0],s[3][0],t0), lerp(s[0][1],s[3][1],t0)];
+    const aR = [lerp(s[1][0],s[2][0],t0), lerp(s[1][1],s[2][1],t0)];
+    for (let i=0; i<CROWD_PER_ROW; i++){
+      const u = (i+0.5)/CROWD_PER_ROW;
+      const sd = crowdSeed[base + r*CROWD_PER_ROW + i];
+      const x = lerp(aL[0], aR[0], u), z = lerp(aL[1], aR[1], u);
+      // ola: recorre la tribuna tras un gol
+      let salto = 0;
+      if (crowdWave >= 0){
+        const frente = crowdWave*2.2;
+        const d = Math.abs(u*2 - frente);
+        if (d < 0.30) salto = Math.cos(d/0.30*1.57)*0.42;
+      }
+      const idle = Math.sin(tNow*sd.sp + sd.ph) * (0.018 + crowdHype*0.055);
+      const p = project(x, yr + idle + salto, z);
+      if (!p) continue;
+      const rr = Math.max(1, 0.11*p.s);
+      // silueta: cuerpo + cabeza
+      g2.fillStyle = sd.c < 0.42 ? 'rgba(150,176,215,0.62)'
+                   : sd.c < 0.72 ? 'rgba(112,136,176,0.58)'
+                                 : 'rgba(182,200,228,0.50)';
+      g2.fillRect(p.x - rr*0.55, p.y - rr*1.6, rr*1.1, rr*1.8);
+      g2.beginPath(); g2.arc(p.x, p.y - rr*1.95, rr*0.56, 0, 7); g2.fill();
+      // algún flash de celular
+      if (sd.j > 0.982 && Math.sin(tNow*3.1 + sd.ph) > 0.93){
+        g2.fillStyle = 'rgba(255,250,225,0.75)';
+        g2.beginPath(); g2.arc(p.x, p.y - rr*1.2, rr*0.30, 0, 7); g2.fill();
+      }
+    }
+  }
+}
+function drawAdBoards(lim, zA, zB){
+  const COLS = ['#1d3a63','#63301d','#1d5c3a','#4a1d63','#5c5420'];
+  const h = 0.62, seg = 4.2;
+  const lados = [
+    { fija:'z', v:zB, from:-lim, to:lim },
+    { fija:'z', v:zA, from:-lim, to:lim },
+    { fija:'x', v:lim, from:zA, to:zB },
+    { fija:'x', v:-lim, from:zA, to:zB }
+  ];
+  let k = 0;
+  for (const L of lados){
+    const largo = Math.abs(L.to - L.from), n = Math.max(2, Math.round(largo/seg));
+    for (let i=0;i<n;i++){
+      const a = L.from + (L.to-L.from)*(i/n), b = L.from + (L.to-L.from)*((i+1)/n);
+      const col = COLS[(k++) % COLS.length];
+      const pts = L.fija === 'z'
+        ? [[a,0,L.v],[b,0,L.v],[b,h,L.v],[a,h,L.v]]
+        : [[L.v,0,a],[L.v,0,b],[L.v,h,b],[L.v,h,a]];
+      quad3(pts, col);
+      // reflejo del cartel iluminado
+      const pts2 = L.fija === 'z'
+        ? [[a,h*0.55,L.v],[b,h*0.55,L.v],[b,h,L.v],[a,h,L.v]]
+        : [[L.v,h*0.55,a],[L.v,h*0.55,b],[L.v,h,b],[L.v,h,a]];
+      quad3(pts2, 'rgba(255,255,255,0.07)');
+    }
+  }
+}
+function drawCornerFlags(){
+  const lim = battle ? AH-0.3 : 14;
+  const zA = battle ? -AH+0.3 : -12, zB = battle ? AH-0.3 : GOAL_Z;
+  const tNow = performance.now()/1000;
+  for (const [x,z] of [[-lim,zA],[lim,zA],[-lim,zB],[lim,zB]]){
+    line3(x,0,z, x,1.05,z, 'rgba(230,235,240,0.55)', 0.035);
+    const flap = Math.sin(tNow*3.2 + x*0.7 + z*0.3)*0.09;
+    const tip = [x + 0.30 + flap*0.4, 0.94 + flap, z + 0.06];
+    quad3([[x,1.02,z],[tip[0],tip[1],tip[2]],
+           [tip[0],tip[1]-0.2,tip[2]],[x,0.82,z]], 'rgba(255,206,80,0.75)');
+  }
+}
+// bichos alrededor de los focos: detalle nocturno
+function drawMoths(){
+  const tNow = performance.now()/1000;
+  for (let ti=0; ti<TOWERS.length; ti++){
+    const L = TOWERS[ti];
+    for (let i=0;i<7;i++){
+      const a = tNow*(0.5+i*0.13) + ti*2.1 + i;
+      const r = 0.7 + (i%3)*0.45;
+      const p = project(L.x + Math.cos(a)*r, L.y - 0.3 + Math.sin(a*1.7)*0.55, L.z + Math.sin(a)*r*0.6);
+      if (!p) continue;
+      g2.fillStyle = 'rgba(255,250,215,0.42)';
+      g2.beginPath(); g2.arc(p.x, p.y, Math.max(0.8, 0.02*p.s), 0, 7); g2.fill();
     }
   }
 }
@@ -4147,10 +4367,24 @@ function drawBall(){
     const py = p.y + Math.sin(a)*r*0.55;
     g2.beginPath(); g2.arc(px, py, r*0.3, 0, 7); g2.fill();
   }
+  // luz del estadio sobre la pelota: brillo arriba, sombra abajo
+  const lg = g2.createRadialGradient(p.x - r*0.34, p.y - r*0.42, 0, p.x, p.y, r*1.25);
+  lg.addColorStop(0, 'rgba(255,252,235,0.55)');
+  lg.addColorStop(0.45, 'rgba(255,250,230,0.10)');
+  lg.addColorStop(1, 'rgba(8,18,12,0.34)');
+  g2.fillStyle = lg;
+  g2.beginPath(); g2.arc(p.x, p.y, r, 0, 7); g2.fill();
   g2.restore();
   g2.strokeStyle = 'rgba(0,0,0,0.25)';
   g2.lineWidth = Math.max(1, r*0.08);
   g2.beginPath(); g2.arc(p.x, p.y, r, 0, 7); g2.stroke();
+  // a mucha velocidad deja un halo: se lee el fierrazo
+  const sp3b = Math.hypot(ball.vx, ball.vy, ball.vz);
+  if (sp3b > 14){
+    const a = clamp((sp3b-14)/26, 0, 0.30);
+    g2.fillStyle = `rgba(255,255,255,${a})`;
+    g2.beginPath(); g2.arc(p.x, p.y, r*1.75, 0, 7); g2.fill();
+  }
 }
 function blendLimb(p, key, target, rate){
   let q = p.poseS[key];
@@ -4257,9 +4491,14 @@ function drawPlayer(p){
                 : locoStart ? 0.11 : locoStop ? 0.08 : 0;
   p.crouchS += (crouchT - p.crouchS) * (1 - Math.exp(-10*lastRenderDt));
   const crouch = p.crouchS;
+  // respiración: cuanto más cansado, más marcada y más rápida
+  const cansancio = 1 - clamp(p.stamina, 0, 1);
+  const respRate = 1.8 + cansancio*3.4;
+  const respAmp = 0.012 + cansancio*0.030;
   const bob = spd > 0.5 && !locoPivot && !locoCut && !locoStop && !trapActive &&
     !receiveExitActive && !shieldActive && !shotFakeActive && !kickRecoverActive
-    ? Math.abs(Math.sin(ph))*0.05*sf*(locoJockey ? 0.38 : 1) : Math.sin(tNow*1.8)*0.012;
+    ? Math.abs(Math.sin(ph))*0.05*sf*(locoJockey ? 0.38 : 1)
+    : Math.sin(tNow*respRate)*respAmp;
   const af = (p.axS*hx + p.azS*hz);
   let leanF = clamp((p.vx*hx + p.vz*hz)*0.030, -0.10, 0.16)
             + clamp(af*0.006, -0.12, 0.08) + (p.charging ? -0.05 : 0)
@@ -5110,8 +5349,18 @@ function drawPlayer(p){
   };
   const torso = () => {
     const shL = -0.18 + leanS*0.5, shR = 0.18 + leanS*0.5;
-    quad3([ P(-0.13, hipF, pelvY), P(0.13, hipF, pelvY),
+    // la camiseta flamea: el ruedo se va hacia atrás con la velocidad
+    const flap = clamp(-(p.vx*hx + p.vz*hz)*0.020, -0.10, 0.03)
+               + Math.sin(tNow*9 + p.id*1.7)*0.010*Math.min(1, spd/4);
+    quad3([ P(-0.13, hipF + flap, pelvY), P(0.13, hipF + flap, pelvY),
             P(shR, leanF*0.8 + twist, shY), P(shL, leanF*0.8 - twist, shY) ], SHIRT);
+    // sombreado vertical: la luz cae de arriba
+    quad3([ P(-0.13, hipF + flap, pelvY), P(0.13, hipF + flap, pelvY),
+            P(0.135, hipF + flap*0.6, pelvY + 0.20), P(-0.135, hipF + flap*0.6, pelvY + 0.20) ],
+          'rgba(0,0,0,0.20)');
+    quad3([ P(shR*0.92, leanF*0.8 + twist, shY - 0.06), P(shL*0.92, leanF*0.8 - twist, shY - 0.06),
+            P(shL*0.9, leanF*0.8 - twist, shY), P(shR*0.9, leanF*0.8 + twist, shY) ],
+          'rgba(255,250,230,0.10)');
     // línea de hombros: le da volumen y deja ver el giro del cuerpo
     const sa = P(shL, leanF*0.8 - twist, shY), sb = P(shR, leanF*0.8 + twist, shY);
     line3(sa[0],sa[1],sa[2], sb[0],sb[1],sb[2], SHIRT, 0.135);
@@ -5134,9 +5383,23 @@ function drawPlayer(p){
       const hr = Math.max(2, 0.125*hp.s);
       g2.fillStyle = SKIN;
       g2.beginPath(); g2.arc(hp.x, hp.y, hr, 0, 7); g2.fill();
-      // pelo: media luna arriba, da orientación a la cabeza
-      g2.fillStyle = 'rgba(38,30,26,0.9)';
-      g2.beginPath(); g2.arc(hp.x, hp.y - hr*0.16, hr*0.96, Math.PI*1.06, Math.PI*1.94); g2.fill();
+      // pelo con inercia: se va hacia atrás según la velocidad y sacude en los frenazos
+      const hairLag = clamp(-(p.vx*hx + p.vz*hz)*0.055 - (p.axS*hx + p.azS*hz)*0.008, -0.30, 0.10);
+      const hairSide = clamp(-(p.vx*rx + p.vz*rz)*0.05, -0.16, 0.16)
+                     + Math.sin(tNow*7.5 + p.id)*0.02*Math.min(1, spd/4);
+      const hw = [hd[0] + hx*hairLag + rx*hairSide, hd[1] + 0.02, hd[2] + hz*hairLag + rz*hairSide];
+      const hpp = project(hw[0], hw[1], hw[2]);
+      if (hpp){
+        g2.fillStyle = 'rgba(38,30,26,0.92)';
+        const ang = Math.atan2(hpp.y - hp.y, hpp.x - hp.x);
+        g2.beginPath();
+        g2.ellipse(lerp(hp.x, hpp.x, 0.55), lerp(hp.y, hpp.y, 0.55) - hr*0.20,
+                   hr*1.02, hr*0.72, ang*0.35, 0, 7);
+        g2.fill();
+      }
+      // brillo de las luces del estadio en la cabeza
+      g2.fillStyle = 'rgba(255,248,220,0.16)';
+      g2.beginPath(); g2.arc(hp.x - hr*0.3, hp.y - hr*0.34, hr*0.42, 0, 7); g2.fill();
     }
     // número en la camiseta
     const np = project(...P(leanS*0.5, leanF*0.8 - 0.02, shY - 0.22));
@@ -5336,26 +5599,36 @@ function drawHUD(dt){
       W/2, by-9*DPR);
     g2.textAlign = 'left';
   }
-  g2.fillStyle = 'rgba(255,255,255,0.4)';
-  g2.font = `${12*DPR}px system-ui, sans-serif`;
-  g2.textAlign = 'left';
-  if (padDetected){
-    g2.fillText('PAD · LS mover/apuntar · RT sprint · LT proteger/control · B tiro / quite de pie', 14*DPR, 22*DPR);
-    g2.fillText('A pase / B+A amague · LB+A pared/usar muro · Y filtrado · X alto/barrida · RB+B comba · LB+B picarla · LB+RB+B potente · RS filigranas · R3 levantada', 14*DPR, 40*DPR);
-  } else if (multi){
-    g2.fillText('MOUSE apuntar · CLICK/ESPACIO tiro/quite de pie · WASD mover · SHIFT sprint · CTRL comba · ALT picarla', 14*DPR, 22*DPR);
-    g2.fillText('J pase / con tiro: amague · Shift+J pared/usar muro · I filtrado · K alto · V barrida · Q/E regate · 1–6 filigranas · Z levantada · X proteger'
-      + (battle ? '' : ' · R pelota'), 14*DPR, 40*DPR);
-  } else {
-    g2.fillText('MOUSE apuntar · CLICK/ESPACIO tiro · WASD mover · SHIFT sprint · CTRL comba · ALT picarla', 14*DPR, 22*DPR);
-    g2.fillText('J pase / con tiro: amague · Shift+J pared · I filtrado · K alto · Q/E toque lateral · 1–6 filigranas · Z levantada · F tiro libre · R pelota · G arquero', 14*DPR, 40*DPR);
+  // ayuda de controles: se desvanece sola para no tapar el juego (H la trae de vuelta)
+  helpT = Math.max(0, helpT - dt);
+  const hAlpha = clamp(helpT/2.5, 0, 1);
+  if (hAlpha > 0.01){
+    const lineas = padDetected ? [
+      'PAD · LS mover/apuntar · RT sprint · LT proteger · B tiro · A pase · Y filtrado · X alto',
+      'RB+B comba · LB+B picarla · LB+RB+B potente · RS filigranas · R3 levantada · LB+A pared'
+    ] : multi ? [
+      'MOUSE apuntar · CLICK/ESPACIO tiro · WASD mover · SHIFT sprint · CTRL comba · ALT picarla',
+      'V barrida · Q/E regate · X proteger · 1–6 filigranas · Z levantada · J pase · Shift+J pared'
+    ] : [
+      'MOUSE apuntar · CLICK/ESPACIO tiro · WASD mover · SHIFT sprint · CTRL comba · ALT picarla',
+      'Q/E toque lateral · 1–6 filigranas · Z levantada · F tiro libre · R pelota · G arquero'
+    ];
+    const fs = Math.min(12, W/(DPR*96));
+    g2.font = `${fs*DPR}px system-ui, sans-serif`;
+    g2.textAlign = 'left';
+    g2.fillStyle = `rgba(255,255,255,${0.42*hAlpha})`;
+    g2.fillText(lineas[0], 14*DPR, 22*DPR);
+    g2.fillText(lineas[1], 14*DPR, 22*DPR + fs*1.5*DPR);
+    g2.fillStyle = `rgba(255,255,255,${0.22*hAlpha})`;
+    g2.fillText('H  ayuda', 14*DPR, 22*DPR + fs*3*DPR);
   }
+  g2.font = `${12*DPR}px system-ui, sans-serif`;
   g2.textAlign = 'right';
   g2.fillStyle = padDetected ? 'rgba(120,220,130,0.8)' : 'rgba(255,255,255,0.25)';
-  g2.fillText(padDetected ? 'GAMEPAD OK' : 'sin gamepad (apretá un botón)', W - 14*DPR, 22*DPR);
-  if (!battle){
-    g2.fillStyle = 'rgba(255,255,255,0.4)';
-    g2.fillText('conducción: ' + dribbleMode.toUpperCase() + ' (T) · LT/X control cercano', W - 14*DPR, 40*DPR);
+  g2.fillText(padDetected ? 'GAMEPAD OK' : 'sin gamepad (apretá un botón)', W - 14*DPR, H - 14*DPR);
+  if (!battle && mode === 'solo'){
+    g2.fillStyle = 'rgba(255,255,255,0.3)';
+    g2.fillText('conducción: ' + dribbleMode.toUpperCase() + ' (T)', W - 14*DPR, H - 30*DPR);
   }
   g2.textAlign = 'left';
   if (me.skillT <= 0 && !me.pendingKick && !me.charging){
@@ -5477,10 +5750,15 @@ function showMsg(text, big){
 }
 function render(dt){
   lastRenderDt = Math.min(dt, 0.05);
+  TOWERS = lightTowers();
+  updateCrowd(lastRenderDt);
   drawGround();
   drawStadium();
+  drawFog();
+  drawMoths();
   if (battle) drawLinesArena(); else drawLinesClassic();
   drawWalls();
+  drawCornerFlags();
   drawSlideMarks();
   if (battle) drawGoalsArena();
   else { drawNetClassic(0.4); drawGoalClassic(); }
@@ -5504,6 +5782,7 @@ function render(dt){
   ents.sort((a,b)=> b.d-a.d);
   for (const e of ents) e.fn();
   if (!battle && ball.z > GOAL_Z && Math.abs(ball.x) < GOAL_HW+0.5 && ball.y < GOAL_H+0.5) drawNetClassic(0.22);
+  drawVignette();
   if (mode === 'solo') drawStats();
   drawHUD(dt);
   if (replay){

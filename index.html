@@ -330,6 +330,11 @@ addEventListener('mouseup', e=>{
   if (e.button === 0 && me && me.charging){ releaseKick(me); me.charging = false; }
 });
 canvas.addEventListener('contextmenu', e=> e.preventDefault());
+// si el anfitrión cambia de pestaña, el navegador congela el juego para todos
+addEventListener('visibilitychange', ()=>{
+  if (!document.hidden && mode === 'host' && hostConns.length)
+    showMsg('NO CAMBIES DE PESTAÑA: SOS EL ANFITRIÓN', false);
+});
 addEventListener('gamepadconnected', ()=> showMsg('GAMEPAD CONECTADO', false));
 addEventListener('gamepaddisconnected', ()=> showMsg('GAMEPAD DESCONECTADO', false));
 
@@ -1596,7 +1601,12 @@ function sThud(){ sNoise(0.16, 0.4, 200, 0.25); sOsc('sine', 62, 38, 0.16, 0.3, 
 const evQueue = [];
 function emitEv(ev){
   applyEv(ev, true);
-  if (mode === 'host') evQueue.push(ev);
+  if (mode === 'host'){
+    evQueue.push(ev);
+    // si el loop se congela (host en otra pestaña) la cola no puede crecer sin freno,
+    // ni inundar a los clientes al volver: guardamos los últimos
+    if (evQueue.length > 90) evQueue.splice(0, evQueue.length - 60);
+  }
 }
 function triggerStreetCamera(x, z, strength, kind){
   const dist = me ? Math.hypot(x-me.x,z-me.z) : 0;
@@ -5268,6 +5278,20 @@ function drawTrail(){
   }
 }
 function drawHUD(dt){
+  // el cliente avisa si el host se congeló (típico: cambió de pestaña)
+  if (mode === 'client' && snapBuf.length){
+    const atraso = performance.now() - snapBuf[snapBuf.length-1].t;
+    if (atraso > 1200){
+      g2.fillStyle = 'rgba(8,11,16,0.72)';
+      const bw = 300*DPR, bh = 34*DPR;
+      g2.fillRect((W-bw)/2, H*0.42, bw, bh);
+      g2.fillStyle = 'rgba(255,214,90,0.9)';
+      g2.font = `700 ${14*DPR}px system-ui, sans-serif`;
+      g2.textAlign = 'center';
+      g2.fillText('ESPERANDO AL ANFITRIÓN…', W/2, H*0.42 + 22*DPR);
+      g2.textAlign = 'left';
+    }
+  }
   if (me){
     me.flowDisplay = lerp(me.flowDisplay,me.flow,expDecay(10,dt));
     const f = clamp(me.flowDisplay,0,1);
